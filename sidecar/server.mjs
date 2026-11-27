@@ -32,6 +32,7 @@ let joining = null
 let identityTimer = null
 let current = null
 const captures = []
+let lastJoinVad = null
 let captureSeq = 0
 const MAX_CAPTURES = 40
 const MAX_CAPTURE_BYTES = 8 * 1024 * 1024
@@ -126,6 +127,7 @@ async function handleJoin(body) {
 
   if (!result?.ok) throw new Error(result?.error || 'Agora join failed')
   current = { appId, roomId, uid, agoraUid: result.uid, oopzUid, joinedAt: Date.now() }
+  lastJoinVad = vad
   if (identityTimer) clearInterval(identityTimer)
   identityTimer = setInterval(async () => {
     if (!page || page.isClosed() || !current) return
@@ -210,6 +212,19 @@ function handleCaptureAck(body) {
   return { ok: true, queued: captures.length }
 }
 
+async function captureDebug() {
+  if (!page || page.isClosed()) return null
+  try {
+    return await page.evaluate(() => ({
+      capture: typeof window.agoraCaptureStatus === 'function' ? window.agoraCaptureStatus() : null,
+      remoteUsers: typeof window.agoraRemoteUsers === 'function' ? window.agoraRemoteUsers() : null,
+      state: typeof window.agoraGetStatus === 'function' ? window.agoraGetStatus() : null,
+    }))
+  } catch (error) {
+    return { error: error?.message || String(error) }
+  }
+}
+
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, `http://${HOST}:${PORT}`)
@@ -226,8 +241,13 @@ const server = createServer(async (req, res) => {
         oopzUid: current?.oopzUid || '',
         captures: captures.length,
         latestCapture: captures.length ? captures[captures.length - 1].id : 0,
+        vad: lastJoinVad,
+        debug: await captureDebug(),
       })
       return
+    }
+    if (req.method === 'GET' && url.pathname === '/voice/debug') {
+      return send(res, 200, { ok: true, debug: await captureDebug() })
     }
     if (req.method === 'GET' && url.pathname === '/voice/captures') {
       return send(res, 200, handleCaptures(url.searchParams.get('after')))

@@ -145,6 +145,14 @@ let activePlayback = null;
 /* -------------------- Remote audio capture -------------------- */
 
 const remoteCaptures = new Map();
+const captureStats = {
+  startedAt: 0,
+  frames: 0,
+  voicedFrames: 0,
+  flushes: 0,
+  lastRms: 0,
+  lastFrameAt: 0,
+};
 let captureConfig = {
   silenceMs: 900,
   minSpeechMs: 300,
@@ -255,6 +263,7 @@ function startRemoteCapture(user) {
     segmentStart = 0;
     if (!shouldSend) return;
     sending = true;
+    captureStats.flushes += 1;
     try {
       const wav = encodeWav(data, sampleRate);
       await sendCapture(uid, wav, startedAt, Date.now());
@@ -274,6 +283,11 @@ function startRemoteCapture(user) {
       for (let i = 0; i < channel.length; i++) sum += channel[i] * channel[i];
       const rms = Math.sqrt(sum / channel.length);
       const voiced = rms > captureConfig.threshold;
+      captureStats.startedAt ||= Date.now();
+      captureStats.frames += 1;
+      captureStats.lastRms = rms;
+      captureStats.lastFrameAt = Date.now();
+      if (voiced) captureStats.voicedFrames += 1;
 
       if (voiced) {
         if (!segmentStart) segmentStart = Date.now() - frameMs;
@@ -317,15 +331,35 @@ async function stopAllRemoteCaptures() {
   await Promise.all(ids.map((uid) => stopRemoteCapture(uid)));
 }
 
+async function subscribeAndCapture(agoraClient, user) {
+  if (!user || !user.hasAudio) return;
+  try {
+    await agoraClient.subscribe(user, "audio");
+    startRemoteCapture(user);
+  } catch (error) {
+    console.warn("[capture] subscribe", error?.message || error);
+  }
+}
+
+async function attachExistingRemoteUsers(agoraClient) {
+  const users = Array.isArray(agoraClient?.remoteUsers) ? agoraClient.remoteUsers : [];
+  for (const user of users) {
+    if (user?.hasAudio) await subscribeAndCapture(agoraClient, user);
+  }
+  return users.map((user) => ({
+    uid: user?.uid,
+    hasAudio: !!user?.hasAudio,
+    hasVideo: !!user?.hasVideo,
+  }));
+}
+
 function bindRemoteCapture(agoraClient) {
+  agoraClient.on("user-joined", async (user) => {
+    await subscribeAndCapture(agoraClient, user);
+  });
   agoraClient.on("user-published", async (user, mediaType) => {
     if (mediaType !== "audio") return;
-    try {
-      await agoraClient.subscribe(user, "audio");
-      await startRemoteCapture(user);
-    } catch (error) {
-      console.warn("[capture] subscribe", error?.message || error);
-    }
+    await subscribeAndCapture(agoraClient, user);
   });
   agoraClient.on("user-unpublished", async (user, mediaType) => {
     if (mediaType === "audio") await stopRemoteCapture(user.uid);
@@ -337,7 +371,18 @@ function bindRemoteCapture(agoraClient) {
 
 window.agoraCaptureStatus = () => ({
   users: [...remoteCaptures.keys()],
+  stats: { ...captureStats },
+  config: { ...captureConfig },
 });
+
+window.agoraRemoteUsers = () =>
+  (Array.isArray(client?.remoteUsers) ? client.remoteUsers : []).map((user) => ({
+    uid: user?.uid,
+    hasAudio: !!user?.hasAudio,
+    hasVideo: !!user?.hasVideo,
+    audioTrack: !!user?.audioTrack,
+    audioMuted: user?.audioTrack?.muted ?? null,
+  }));
 
 window.agoraReady = () => typeof AgoraRTC !== "undefined";
 window.agoraState = () => _state;
@@ -617,11 +662,22 @@ window.agoraJoin = async (appId, token, channelName, uid) => {
         "assigned=", currentAgoraUid
       );
     }
+
+    // Existing remote users in the channel do not always emit user-published
+    // after the bot joins. Subscribing them explicitly is required for
+    // push-to-talk/always-on microphones that were already publishing.
+    const existing = await attachExistingRemoteUsers(client);
+    if (existing.length) console.log("[capture] existing remote users", JSON.stringify(existing));
+    setTimeout(() => {
+      if (client) void attachExistingRemoteUsers(client);
+    }, 1200);
+
     setState("joined");
 
     return {
       ok: true,
       uid: currentAgoraUid,
+      remoteUsers: existing,
     };
   } catch (e) {
     return { ok: false, error: e?.message || String(e) };

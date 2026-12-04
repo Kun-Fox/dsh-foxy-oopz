@@ -201,3 +201,8 @@ GET  {sidecarUrl}/health
 - 语音收发需要侧车，且需要真实登录与频道权限。
 - 模型需要支持 OpenAI 兼容 `/chat/completions`。
 - 默认关闭自动回复；测试时先用自己的小号频道。
+
+## 遇到问题
+
+- 提交 [GitHub Issue](https://github.com/Kun-Fox/dsh-foxy-oopz/issues/new/choose)
+- 或直接联系作者 QQ：**2242711967**

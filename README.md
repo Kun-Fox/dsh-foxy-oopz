@@ -202,6 +202,10 @@ GET  {sidecarUrl}/health
 - 模型需要支持 OpenAI 兼容 `/chat/completions`。
 - 默认关闭自动回复；测试时先用自己的小号频道。
 
+## 使用状态
+
+**未完全测试**，目前是自用测试版：接口与行为都可能变动，遇到问题欢迎反馈。
+
 ## 遇到问题
 
 - 提交 [GitHub Issue](https://github.com/Kun-Fox/dsh-foxy-oopz/issues/new/choose)
